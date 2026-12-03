@@ -1,0 +1,1524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MindSpace</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2">
+// ── RICH TEXT EDITOR ──
+
+// The currently focused editor: 'panel' or 'fullscreen'
+let activeEditor = 'panel';
+
+function getEditor(){
+  return activeEditor === 'fullscreen'
+    ? document.getElementById('nfs-editor')
+    : document.getElementById('nnotes');
+}
+
+// Execute a formatting command on the active editor
+function execCmd(cmd, val=null){
+  document.getElementById('nnotes').focus();
+  document.execCommand(cmd, false, val);
+  onNotesInput();
+}
+function execCmdFS(cmd, val=null){
+  document.getElementById('nfs-editor').focus();
+  document.execCommand(cmd, false, val);
+  onNFSInput();
+}
+
+// Called whenever panel notes content changes — saves to node and triggers autosave
+function onNotesInput(){
+  const n = nodes.find(n => n.id === selId);
+  if(!n) return;
+  n.notes = document.getElementById('nnotes').innerHTML;
+  // Sync to fullscreen if open
+  const nfs = document.getElementById('nfs-editor');
+  // Don't sync while user is typing in fullscreen
+  triggerAutosave();
+}
+
+// Called when fullscreen editor changes
+function onNFSInput(){
+  const n = nodes.find(n => n.id === selId);
+  if(!n) return;
+  n.notes = document.getElementById('nfs-editor').innerHTML;
+  // Sync back to panel editor
+  document.getElementById('nnotes').innerHTML = n.notes;
+  triggerAutosave();
+}
+
+function insertHR(){
+  document.getElementById('nnotes').focus();
+  document.execCommand('insertHTML', false, '<hr>');
+  onNotesInput();
+}
+function insertHRFS(){
+  document.getElementById('nfs-editor').focus();
+  document.execCommand('insertHTML', false, '<hr>');
+  onNFSInput();
+}
+function insertLink(){
+  const url = prompt('Enter URL:');
+  if(url){ document.getElementById('nnotes').focus(); document.execCommand('createLink', false, url); onNotesInput(); }
+}
+function insertLinkFS(){
+  const url = prompt('Enter URL:');
+  if(url){ document.getElementById('nfs-editor').focus(); document.execCommand('createLink', false, url); onNFSInput(); }
+}
+
+// Open fullscreen notes
+function openNotesFS(){
+  const n = nodes.find(n => n.id === selId);
+  const label = n?.label || 'Untitled';
+  document.getElementById('nfs-title').textContent = label + ' — Notes';
+  const nfsEl = document.getElementById('nfs-editor');
+  nfsEl.innerHTML = document.getElementById('nnotes').innerHTML;
+  document.getElementById('nfs-overlay').classList.add('on');
+  activeEditor = 'fullscreen';
+  setTimeout(() => nfsEl.focus(), 100);
+}
+
+// Close fullscreen notes — sync content back to panel
+function closeNotesFS(){
+  const nfsEl = document.getElementById('nfs-editor');
+  const panelEl = document.getElementById('nnotes');
+  panelEl.innerHTML = nfsEl.innerHTML;
+  const n = nodes.find(n => n.id === selId);
+  if(n){ n.notes = nfsEl.innerHTML; triggerAutosave(); }
+  document.getElementById('nfs-overlay').classList.remove('on');
+  activeEditor = 'panel';
+}
+
+// Keyboard shortcut: Escape closes fullscreen
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape' && document.getElementById('nfs-overlay').classList.contains('on')){
+    closeNotesFS();
+    return;
+  }
+});
+
+// ── PANEL RESIZE ──
+(function(){
+  const panel = document.getElementById('panel');
+  const handle = document.getElementById('panel-resize');
+  let resizing = false, startX = 0, startW = 0;
+
+  handle.addEventListener('mousedown', e => {
+    resizing = true;
+    startX = e.clientX;
+    startW = panel.offsetWidth;
+    handle.classList.add('dragging');
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', e => {
+    if(!resizing) return;
+    // Dragging left = wider panel (panel is on the right)
+    const delta = startX - e.clientX;
+    const newW = Math.max(220, Math.min(window.innerWidth * 0.7, startW + delta));
+    panel.style.width = newW + 'px';
+  });
+
+  document.addEventListener('mouseup', () => {
+    if(!resizing) return;
+    resizing = false;
+    handle.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  });
+})();
+
+</script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&display=swap');
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#07070f;--sur:#10101c;--sur2:#181828;--bdr:#252538;
+  --acc:#7c6aff;--pk:#ff6a9b;--tl:#6affd4;--gd:#ffd06a;
+  --tx:#e8e8f4;--txd:#5a5a7a;--txm:#9090b0;
+}
+html,body{width:100%;height:100%;background:var(--bg);color:var(--tx);font-family:'Syne',sans-serif;overflow:hidden}
+
+/* AUTH */
+#auth{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:var(--bg)}
+#auth canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.4}
+.acard{position:relative;z-index:2;background:var(--sur);border:1px solid var(--bdr);border-radius:20px;padding:36px;width:370px;box-shadow:0 24px 80px #0009}
+.alogo{font-size:22px;font-weight:800;margin-bottom:4px}.alogo b{color:var(--acc)}
+.asub{font-size:11px;color:var(--txd);font-family:'DM Mono',monospace;margin-bottom:24px}
+.testbanner{background:rgba(106,255,212,.07);border:1px solid rgba(106,255,212,.25);border-radius:10px;padding:10px 13px;margin-bottom:18px;display:flex;align-items:center;gap:10px;cursor:pointer;transition:.15s}
+.testbanner:hover{background:rgba(106,255,212,.13);border-color:var(--tl)}
+.testbanner .ti{font-size:18px}
+.testbanner .td{flex:1}
+.testbanner .td strong{display:block;font-size:12px;font-weight:700;color:var(--tl);margin-bottom:1px}
+.testbanner .td span{font-family:'DM Mono',monospace;font-size:10px;color:var(--txd)}
+.testbanner .ta{font-family:'DM Mono',monospace;font-size:10px;color:var(--tl);white-space:nowrap}
+.adiv{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.adiv::before,.adiv::after{content:'';flex:1;height:1px;background:var(--bdr)}
+.adiv span{font-family:'DM Mono',monospace;font-size:10px;color:var(--txd)}
+.atabs{display:flex;gap:4px;background:var(--sur2);border-radius:10px;padding:4px;margin-bottom:18px}
+.atab{flex:1;padding:8px;background:transparent;border:none;border-radius:7px;color:var(--txd);font-family:'Syne',sans-serif;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+.atab.on{background:var(--acc);color:#fff}
+.af{margin-bottom:12px}
+.af label{display:block;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--txd);margin-bottom:5px;font-family:'DM Mono',monospace}
+.af input{width:100%;background:var(--sur2);border:1px solid var(--bdr);border-radius:9px;color:var(--tx);font-family:'Syne',sans-serif;font-size:13px;padding:10px 13px;outline:none;transition:.15s}
+.af input:focus{border-color:var(--acc)}
+.abtn{width:100%;margin-top:8px;background:var(--acc);border:none;border-radius:9px;color:#fff;font-family:'Syne',sans-serif;font-size:14px;font-weight:700;padding:12px;cursor:pointer;transition:.15s}
+.abtn:hover{opacity:.85}.abtn:disabled{opacity:.5;cursor:not-allowed}
+.aerr{margin-top:10px;padding:9px 11px;background:rgba(255,80,80,.1);border:1px solid rgba(255,80,80,.25);border-radius:7px;color:#ff5555;font-size:11px;font-family:'DM Mono',monospace;display:none}
+.aerr.on{display:block}
+
+/* APP */
+#app{display:none;width:100%;height:100%}
+#app.on{display:block}
+canvas#c{display:block}
+
+/* TOPBAR */
+#topbar{position:fixed;top:0;left:0;right:0;height:50px;display:flex;align-items:center;padding:0 14px;gap:7px;background:rgba(7,7,15,.95);backdrop-filter:blur(20px);border-bottom:1px solid var(--bdr);z-index:100}
+.logo{font-size:16px;font-weight:800;white-space:nowrap}.logo b{color:var(--acc)}
+.sp{width:1px;height:22px;background:var(--bdr);margin:0 2px;flex-shrink:0}
+.tb{background:transparent;border:1px solid transparent;border-radius:7px;color:var(--txd);font-family:'Syne',sans-serif;font-size:12px;font-weight:600;padding:5px 10px;cursor:pointer;transition:.15s;white-space:nowrap}
+.tb:hover{background:var(--sur2);color:var(--tx);border-color:var(--bdr)}
+.tb.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.flex1{flex:1}
+.svstt{font-family:'DM Mono',monospace;font-size:10px;color:var(--txd);display:flex;align-items:center;gap:5px;white-space:nowrap}
+.svdot{width:6px;height:6px;border-radius:50%;background:var(--txd)}
+.svdot.saved{background:var(--tl)}.svdot.saving{background:var(--gd);animation:pd .8s infinite}
+@keyframes pd{0%,100%{opacity:1}50%{opacity:.3}}
+.ubtn{background:var(--sur2);border:1px solid var(--bdr);border-radius:7px;color:var(--txm);font-family:'DM Mono',monospace;font-size:10px;padding:5px 10px;cursor:pointer;transition:.15s;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.ubtn:hover{border-color:var(--pk);color:var(--pk)}
+.visctl{display:flex;align-items:center;gap:5px;color:var(--txd);font-family:'DM Mono',monospace;font-size:10px;white-space:nowrap}
+.visctl input{width:38px;background:var(--sur2);border:1px solid var(--bdr);border-radius:5px;color:var(--tx);font-family:'DM Mono',monospace;font-size:10px;padding:3px 4px;outline:none}
+.testbadge{background:rgba(106,255,212,.15);border-radius:4px;color:var(--tl);font-size:9px;font-weight:700;padding:2px 5px;letter-spacing:.05em}
+
+/* PROJECT BAR */
+#pbar{position:fixed;top:50px;left:0;right:0;height:42px;display:flex;align-items:center;padding:0 14px;gap:7px;background:rgba(7,7,15,.9);backdrop-filter:blur(12px);border-bottom:1px solid var(--bdr);z-index:99;overflow-x:auto}
+#pbar::-webkit-scrollbar{height:0}
+.ptab{background:transparent;border:1px solid var(--bdr);border-radius:7px;color:var(--txd);font-family:'Syne',sans-serif;font-size:12px;font-weight:600;padding:4px 10px;cursor:pointer;transition:.15s;white-space:nowrap;display:flex;align-items:center;gap:5px;flex-shrink:0}
+.ptab:hover{background:var(--sur2);color:var(--tx)}
+.ptab.on{background:var(--sur2);color:var(--tx);border-color:var(--acc)}
+.pdot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.pcls{background:none;border:none;color:inherit;cursor:pointer;font-size:13px;opacity:.3;padding:0;line-height:1;margin-left:1px}
+.pcls:hover{opacity:1}
+.pnew{background:transparent;border:1px dashed var(--bdr);border-radius:7px;color:var(--txd);font-family:'DM Mono',monospace;font-size:13px;padding:3px 11px;cursor:pointer;transition:.15s;flex-shrink:0}
+.pnew:hover{border-color:var(--acc);color:var(--acc)}
+
+/* PANEL — resizable from left edge */
+#panel{position:fixed;right:0;top:92px;bottom:0;width:320px;min-width:220px;max-width:70vw;background:var(--sur);border-left:1px solid var(--bdr);z-index:99;transform:translateX(100%);transition:transform .2s ease;display:flex;flex-direction:column;overflow:hidden}
+#panel.on{transform:translateX(0)}
+#panel-inner{flex:1;overflow-y:auto;padding:15px}
+#panel h3{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--txd);font-family:'DM Mono',monospace;margin-bottom:12px}
+.fl{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--txd);font-family:'DM Mono',monospace;margin-bottom:4px;margin-top:11px}
+#panel input[type=text]{width:100%;background:var(--sur2);border:1px solid var(--bdr);border-radius:7px;color:var(--tx);font-family:'Syne',sans-serif;font-size:13px;padding:7px 9px;outline:none;transition:.15s}
+#panel input[type=text]:focus{border-color:var(--acc)}
+/* Drag handle on the left edge of the panel */
+#panel-resize{position:absolute;left:0;top:0;bottom:0;width:5px;cursor:ew-resize;background:transparent;z-index:10;transition:background .15s}
+#panel-resize:hover,#panel-resize.dragging{background:var(--acc)}
+/* ── RICH TEXT EDITOR ── */
+.notes-section{margin-top:11px}
+.notes-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.notes-label{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--txd);font-family:'DM Mono',monospace}
+.notes-fs-btn{background:transparent;border:1px solid var(--bdr);border-radius:5px;color:var(--txd);font-size:11px;padding:2px 7px;cursor:pointer;transition:.15s}
+.notes-fs-btn:hover{border-color:var(--acc);color:var(--acc)}
+.editor-toolbar{display:flex;flex-wrap:wrap;gap:2px;background:var(--sur2);border:1px solid var(--bdr);border-bottom:none;border-radius:7px 7px 0 0;padding:5px 6px}
+.ntb{background:transparent;border:1px solid transparent;border-radius:4px;color:var(--txm);font-size:12px;padding:3px 6px;cursor:pointer;transition:.15s;line-height:1;font-family:'DM Mono',monospace;white-space:nowrap}
+.ntb:hover{background:var(--sur);color:var(--tx);border-color:var(--bdr)}
+.ntb.active{background:var(--acc);color:#fff;border-color:var(--acc)}
+.ntb-sep{width:1px;height:18px;background:var(--bdr);margin:0 2px;align-self:center;flex-shrink:0}
+.ntb-select{background:var(--sur);border:1px solid var(--bdr);border-radius:4px;color:var(--tx);font-family:'DM Mono',monospace;font-size:11px;padding:2px 4px;cursor:pointer;outline:none;height:24px}
+.ntb-color{width:24px;height:24px;border:1px solid var(--bdr);border-radius:4px;background:transparent;cursor:pointer;padding:2px}
+#nnotes{width:100%;min-height:180px;max-height:400px;background:var(--sur2);border:1px solid var(--bdr);border-radius:0 0 7px 7px;color:var(--tx);font-family:'Syne',sans-serif;font-size:13px;padding:10px 12px;outline:none;overflow-y:auto;line-height:1.6;word-break:break-word}
+#nnotes:focus{border-color:var(--acc)}
+#nnotes h1{font-size:20px;font-weight:800;margin-bottom:4px}
+#nnotes h2{font-size:16px;font-weight:700;margin-bottom:4px}
+#nnotes h3{font-size:14px;font-weight:600;margin-bottom:4px;text-transform:none;letter-spacing:0;color:var(--tx)}
+#nnotes ul,#nnotes ol{padding-left:20px;margin:4px 0}
+#nnotes li{margin:2px 0}
+#nnotes blockquote{border-left:3px solid var(--acc);padding-left:12px;color:var(--txm);margin:6px 0}
+#nnotes p{margin:2px 0}
+#nfs-overlay{position:fixed;inset:0;z-index:800;background:var(--bg);display:none;flex-direction:column}
+#nfs-overlay.on{display:flex}
+#nfs-topbar{height:50px;display:flex;align-items:center;padding:0 20px;gap:10px;background:var(--sur);border-bottom:1px solid var(--bdr);flex-shrink:0}
+#nfs-title{font-size:15px;font-weight:700;flex:1}
+#nfs-close{background:var(--sur2);border:1px solid var(--bdr);border-radius:7px;color:var(--txm);font-family:'DM Mono',monospace;font-size:11px;padding:5px 12px;cursor:pointer;transition:.15s}
+#nfs-close:hover{border-color:var(--pk);color:var(--pk)}
+#nfs-toolbar{display:flex;flex-wrap:wrap;gap:2px;background:var(--sur);border-bottom:1px solid var(--bdr);padding:6px 20px;flex-shrink:0}
+#nfs-body{flex:1;overflow-y:auto;padding:40px 20px}
+#nfs-editor{max-width:800px;margin:0 auto;min-height:400px;outline:none;font-family:'Syne',sans-serif;font-size:15px;line-height:1.7;color:var(--tx)}
+#nfs-editor:empty:before{content:attr(data-placeholder);color:var(--txd);pointer-events:none}
+#nfs-editor h1{font-size:28px;font-weight:800;margin-bottom:6px}
+#nfs-editor h2{font-size:20px;font-weight:700;margin-bottom:5px}
+#nfs-editor h3{font-size:16px;font-weight:600;margin-bottom:4px}
+#nfs-editor ul,#nfs-editor ol{padding-left:24px;margin:5px 0}
+#nfs-editor li{margin:3px 0}
+#nfs-editor blockquote{border-left:3px solid var(--acc);padding-left:16px;color:var(--txm);margin:8px 0}
+#nfs-editor p{margin:3px 0}
+#nfs-editor hr{border:none;border-top:1px solid var(--bdr);margin:12px 0}
+
+/* ── TAG SYSTEM ── */
+/* Grid of tag pills shown on the node panel */
+.tag-grid{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+
+/* A single tag pill */
+.tag-pill{display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:20px;border:2px solid transparent;cursor:pointer;transition:all .15s;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;background:var(--sur2)}
+.tag-pill:hover{filter:brightness(1.2)}
+.tag-pill.active{border-color:#fff} /* white border = tag is attached to this node */
+.tag-pill .tag-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.tag-pill .tag-name{color:var(--tx);white-space:nowrap}
+.tag-pill .tag-rm{background:none;border:none;color:rgba(255,255,255,.3);cursor:pointer;font-size:13px;line-height:1;padding:0;margin-left:1px;transition:.15s}
+.tag-pill .tag-rm:hover{color:#ff5555}
+
+/* "＋ New Tag" button */
+.tag-new-btn{display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:20px;border:1px dashed var(--bdr);cursor:pointer;transition:all .15s;font-family:'DM Mono',monospace;font-size:10px;color:var(--txd);background:transparent}
+.tag-new-btn:hover{border-color:var(--acc);color:var(--acc)}
+
+/* Inline form for creating a new tag */
+.tag-create-form{background:var(--sur2);border:1px solid var(--bdr);border-radius:10px;padding:10px;margin-top:8px;display:none}
+.tag-create-form.on{display:block}
+.tag-create-form .row{display:flex;gap:6px;align-items:center;margin-bottom:8px}
+.tag-create-form input[type=text]{flex:1;background:var(--bg);border:1px solid var(--bdr);border-radius:6px;color:var(--tx);font-family:'Syne',sans-serif;font-size:12px;padding:6px 8px;outline:none;transition:.15s}
+.tag-create-form input[type=text]:focus{border-color:var(--acc)}
+.tag-create-form input[type=color]{width:30px;height:28px;border:1px solid var(--bdr);border-radius:5px;background:transparent;cursor:pointer;padding:2px;flex-shrink:0}
+.tag-create-form .tag-save-btn{background:var(--acc);border:none;border-radius:6px;color:#fff;font-family:'Syne',sans-serif;font-size:11px;font-weight:700;padding:6px 10px;cursor:pointer;transition:.15s;white-space:nowrap}
+.tag-create-form .tag-save-btn:hover{opacity:.85}
+.tag-create-form .tag-cancel-btn{background:transparent;border:1px solid var(--bdr);border-radius:6px;color:var(--txd);font-family:'Syne',sans-serif;font-size:11px;font-weight:600;padding:6px 10px;cursor:pointer;transition:.15s}
+.tag-create-form .tag-cancel-btn:hover{color:var(--tx)}
+
+/* Tag editor row (shown when you click an existing tag to edit its color/name) */
+.tag-edit-row{background:var(--sur2);border:1px solid var(--bdr);border-radius:8px;padding:8px 10px;margin-top:6px;display:none;align-items:center;gap:7px}
+.tag-edit-row.on{display:flex}
+.tag-edit-row input[type=text]{flex:1;background:var(--bg);border:1px solid var(--bdr);border-radius:6px;color:var(--tx);font-family:'Syne',sans-serif;font-size:12px;padding:5px 8px;outline:none;transition:.15s}
+.tag-edit-row input[type=text]:focus{border-color:var(--acc)}
+.tag-edit-row input[type=color]{width:28px;height:24px;border:1px solid var(--bdr);border-radius:5px;background:transparent;cursor:pointer;padding:2px;flex-shrink:0}
+.tag-edit-row .teb{background:var(--acc);border:none;border-radius:5px;color:#fff;font-family:'Syne',sans-serif;font-size:11px;font-weight:700;padding:5px 9px;cursor:pointer}
+.tag-edit-row .teb:hover{opacity:.85}
+
+/* "Manage Tags" link at the bottom of the tag section */
+.tag-manage-link{font-family:'DM Mono',monospace;font-size:10px;color:var(--txd);cursor:pointer;margin-top:6px;display:inline-block;transition:.15s}
+.tag-manage-link:hover{color:var(--txm)}
+
+.brow{display:flex;gap:7px;margin-top:11px}
+.bp{flex:1;background:var(--acc);border:none;border-radius:7px;color:#fff;font-family:'Syne',sans-serif;font-size:12px;font-weight:700;padding:9px;cursor:pointer;transition:.15s}
+.bp:hover{opacity:.85}
+.bd{background:rgba(255,80,80,.1);border:1px solid rgba(255,80,80,.25);border-radius:7px;color:#ff5050;font-family:'Syne',sans-serif;font-size:12px;font-weight:700;padding:9px 10px;cursor:pointer;transition:.15s}
+.bd:hover{background:rgba(255,80,80,.2)}
+.badd{width:100%;margin-top:7px;background:rgba(106,255,212,.07);border:1px solid rgba(106,255,212,.3);border-radius:7px;color:var(--tl);font-family:'Syne',sans-serif;font-size:12px;font-weight:700;padding:9px;cursor:pointer;transition:.15s;text-align:center}
+.badd:hover{background:rgba(106,255,212,.14);border-color:var(--tl)}
+.mlist{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.mtag{background:rgba(255,106,155,.08);border:1px solid rgba(255,106,155,.2);border-radius:6px;color:var(--pk);font-family:'DM Mono',monospace;font-size:11px;padding:5px 8px;display:flex;justify-content:space-between;align-items:center;gap:7px}
+.mtext{flex:1;word-break:break-word}
+.mrm{background:none;border:none;color:rgba(255,106,155,.35);cursor:pointer;font-size:15px;line-height:1;padding:0;transition:.15s}
+.mrm:hover{color:var(--pk)}
+.mirow{display:flex;gap:5px;margin-top:5px}
+.mirow input{flex:1}
+.mirow button{background:rgba(255,106,155,.15);border:1px solid rgba(255,106,155,.25);border-radius:7px;color:var(--pk);font-size:17px;line-height:1;padding:0 8px;cursor:pointer;transition:.15s}
+.mirow button:hover{background:rgba(255,106,155,.3)}
+
+/* MODAL */
+#pmod{position:fixed;inset:0;z-index:500;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.65);backdrop-filter:blur(6px)}
+#pmod.on{display:flex}
+.mcard{background:var(--sur);border:1px solid var(--bdr);border-radius:16px;padding:24px;width:320px;box-shadow:0 20px 60px #0008}
+.mcard h3{font-size:15px;font-weight:700;margin-bottom:16px}
+.mfl{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--txd);font-family:'DM Mono',monospace;margin-bottom:4px;margin-top:11px}
+.mcard input[type=text]{width:100%;background:var(--sur2);border:1px solid var(--bdr);border-radius:8px;color:var(--tx);font-family:'Syne',sans-serif;font-size:13px;padding:9px 10px;outline:none;transition:.15s}
+.mcard input[type=text]:focus{border-color:var(--acc)}
+.pcgrid{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.pcsw{width:24px;height:24px;border-radius:5px;cursor:pointer;border:2px solid transparent;transition:all .12s}
+.pcsw:hover{transform:scale(1.15)}.pcsw.on{border-color:#fff}
+.mact{display:flex;gap:8px;margin-top:16px}
+.mact .bp{flex:1}
+.bcnl{background:var(--sur2);border:1px solid var(--bdr);border-radius:7px;color:var(--txd);font-family:'Syne',sans-serif;font-size:12px;font-weight:600;padding:9px 12px;cursor:pointer;transition:.15s}
+.bcnl:hover{color:var(--tx)}
+
+#hints{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:10px;background:rgba(16,16,28,.92);backdrop-filter:blur(12px);border:1px solid var(--bdr);border-radius:9px;padding:6px 13px;z-index:100;pointer-events:none}
+.hint{font-family:'DM Mono',monospace;font-size:9px;color:var(--txd);display:flex;align-items:center;gap:4px}
+.hint kbd{background:var(--sur2);border:1px solid var(--bdr);border-radius:3px;padding:1px 4px;font-size:9px;color:var(--tx)}
+#toast{position:fixed;bottom:46px;left:50%;transform:translateX(-50%) translateY(10px);background:var(--sur);border:1px solid var(--bdr);border-radius:8px;padding:7px 14px;font-size:11px;font-family:'DM Mono',monospace;color:var(--txm);opacity:0;transition:all .2s;pointer-events:none;z-index:200;white-space:nowrap}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+::-webkit-scrollbar{width:3px;height:3px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--bdr);border-radius:2px}
+</style>
+</head>
+<body>
+
+<div id="auth">
+  <canvas id="abg"></canvas>
+  <div class="acard">
+    <div class="alogo">Mind<b>Space</b></div>
+    <div class="asub">// 3d memory mapping tool</div>
+    <div class="testbanner" onclick="loginTest()">
+      <span class="ti">🧪</span>
+      <div class="td"><strong>Test Account</strong><span>No sign-up needed — data lives in memory only</span></div>
+      <span class="ta">Enter →</span>
+    </div>
+    <div class="adiv"><span>or sign in with email</span></div>
+    <div class="atabs">
+      <button class="atab on" onclick="stab('login')">Sign In</button>
+      <button class="atab" onclick="stab('signup')">Create Account</button>
+    </div>
+    <div id="lform">
+      <div class="af"><label>Email</label><input type="email" id="le" placeholder="you@example.com"></div>
+      <div class="af"><label>Password</label><input type="password" id="lp" placeholder="••••••••"></div>
+      <button class="abtn" onclick="doLogin()">Sign In →</button>
+    </div>
+    <div id="sform" style="display:none">
+      <div class="af"><label>Email</label><input type="email" id="se" placeholder="you@example.com"></div>
+      <div class="af"><label>Password</label><input type="password" id="sp" placeholder="Min. 6 characters"></div>
+      <button class="abtn" onclick="doSignup()">Create Account →</button>
+    </div>
+    <div class="aerr" id="aerr"></div>
+  </div>
+</div>
+
+<div id="app">
+  <div id="topbar">
+    <span class="logo">Mind<b>Space</b></span>
+    <div class="sp"></div>
+    <button class="tb on" id="bsel" onclick="setMode('select')">⬡ Select</button>
+    <button class="tb" id="bcon" onclick="setMode('connect')">⟷ Connect</button>
+    <div class="sp"></div>
+    <button class="tb" onclick="resetCam()">⌖ Reset</button>
+    <button class="tb" onclick="autoLayout()">⎍ Layout</button>
+    <button class="tb" onclick="undo()">↶ Undo</button>
+    <button class="tb" onclick="redo()">↷ Redo</button>
+    <button class="tb" onclick="deleteSelectedEdge()">⌫ Delete Line</button>
+    <label class="visctl">Depth <input id="vdepth" type="number" min="1" max="8" value="3" onchange="setVisDepth(this.value)"></label>
+    <div class="flex1"></div>
+    <div class="svstt"><div class="svdot" id="svd"></div><span id="svl">saved</span></div>
+    <div class="sp"></div>
+    <div class="ubtn" id="ulbl" onclick="doLogout()">
+      <span id="ubadge"></span><span id="uname">sign out</span>
+    </div>
+  </div>
+
+  <div id="pbar"><button class="pnew" onclick="openPMod()">＋ New Map</button></div>
+
+  <canvas id="c"></canvas>
+
+  <div id="panel">
+    <div id="panel-resize"></div>
+    <div id="panel-inner">
+    <h3>Node Properties</h3>
+
+    <div class="fl">Label</div>
+    <input type="text" id="nlbl" placeholder="Node label…">
+
+    <!-- TAG SECTION -->
+    <div class="fl">Tags</div>
+    <div class="tag-grid" id="tag-grid"></div>
+
+    <!-- Inline form to create a new tag -->
+    <div class="tag-create-form" id="tag-create-form">
+      <div class="row">
+        <input type="text" id="new-tag-name" placeholder="Tag name…" maxlength="20">
+        <input type="color" id="new-tag-color" value="#7c6aff">
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="tag-cancel-btn" onclick="closeTagForm()">Cancel</button>
+        <button class="tag-save-btn" onclick="createTag()">Create Tag</button>
+      </div>
+    </div>
+
+    <!-- Inline editor for an existing tag's name + color -->
+    <div class="tag-edit-row" id="tag-edit-row">
+      <input type="text" id="edit-tag-name" placeholder="Tag name…" maxlength="20">
+      <input type="color" id="edit-tag-color" value="#7c6aff" oninput="liveEditTag()">
+      <button class="teb" onclick="saveTagEdit()">✓</button>
+    </div>
+
+    <div class="notes-section">
+      <div class="notes-header">
+        <span class="notes-label">Notes</span>
+        <button class="notes-fs-btn" onclick="openNotesFS()" title="Fullscreen notes">⛶ Fullscreen</button>
+      </div>
+      <div class="editor-toolbar" id="panel-toolbar">
+        <select class="ntb-select" onchange="execCmd('formatBlock',this.value);this.value=''" title="Heading">
+          <option value="">Style</option>
+          <option value="p">Normal</option>
+          <option value="h1">Heading 1</option>
+          <option value="h2">Heading 2</option>
+          <option value="h3">Heading 3</option>
+          <option value="blockquote">Quote</option>
+        </select>
+        <select class="ntb-select" onchange="execCmd('fontName',this.value);this.value=''" title="Font">
+          <option value="">Font</option>
+          <option value="Syne">Syne</option>
+          <option value="Georgia">Georgia</option>
+          <option value="Arial">Arial</option>
+          <option value="Courier New">Mono</option>
+        </select>
+        <select class="ntb-select" onchange="execCmd('fontSize',this.value);this.value=''" title="Font size">
+          <option value="">Size</option>
+          <option value="1">XS</option>
+          <option value="2">S</option>
+          <option value="3">M</option>
+          <option value="4">L</option>
+          <option value="5">XL</option>
+          <option value="6">XXL</option>
+        </select>
+        <div class="ntb-sep"></div>
+        <button class="ntb" onclick="execCmd('bold')" title="Bold (Ctrl+B)"><b>B</b></button>
+        <button class="ntb" onclick="execCmd('italic')" title="Italic (Ctrl+I)"><i>I</i></button>
+        <button class="ntb" onclick="execCmd('underline')" title="Underline (Ctrl+U)"><u>U</u></button>
+        <button class="ntb" onclick="execCmd('strikeThrough')" title="Strikethrough"><s>S</s></button>
+        <div class="ntb-sep"></div>
+        <input class="ntb-color" type="color" value="#e8e8f4" onchange="execCmd('foreColor',this.value)" title="Text color">
+        <input class="ntb-color" type="color" value="#7c6aff" onchange="execCmd('hiliteColor',this.value)" title="Highlight">
+        <div class="ntb-sep"></div>
+        <button class="ntb" onclick="execCmd('insertUnorderedList')" title="Bullet list">• List</button>
+        <button class="ntb" onclick="execCmd('insertOrderedList')" title="Numbered list">1. List</button>
+        <div class="ntb-sep"></div>
+        <button class="ntb" onclick="execCmd('justifyLeft')" title="Align left">⬤</button>
+        <button class="ntb" onclick="execCmd('justifyCenter')" title="Center">◎</button>
+        <button class="ntb" onclick="execCmd('justifyRight')" title="Align right">⬤</button>
+        <div class="ntb-sep"></div>
+        <button class="ntb" onclick="execCmd('indent')" title="Indent">→</button>
+        <button class="ntb" onclick="execCmd('outdent')" title="Outdent">←</button>
+        <button class="ntb" onclick="insertHR()" title="Divider line">—</button>
+        <button class="ntb" onclick="insertLink()" title="Insert link">🔗</button>
+        <div class="ntb-sep"></div>
+        <button class="ntb" onclick="execCmd('removeFormat')" title="Clear formatting">✕ fmt</button>
+      </div>
+      <div id="nnotes" contenteditable="true" data-placeholder="Start writing your notes…" oninput="onNotesInput()"></div>
+    </div>
+
+    <div class="fl">Memories</div>
+    <div class="mlist" id="mlist"></div>
+    <div class="mirow">
+      <input type="text" id="minp" placeholder="Add a memory…">
+      <button onclick="addMem()">+</button>
+    </div>
+
+    <button class="badd" onclick="addChild()">＋ Add Connected Node</button>
+
+    <div class="brow">
+      <button class="bd" style="flex:1" onclick="delNode()">Delete</button>
+    </div>
+    </div><!-- end panel-inner -->
+  </div>
+</div>
+
+<!-- Fullscreen notes overlay -->
+<div id="nfs-overlay">
+  <div id="nfs-topbar">
+    <span id="nfs-title">Notes</span>
+    <div style="display:flex;gap:4px;flex-wrap:wrap" id="nfs-toolbar">
+      <select class="ntb-select" onchange="execCmdFS('formatBlock',this.value);this.value=''" title="Heading">
+        <option value="">Style</option>
+        <option value="p">Normal</option>
+        <option value="h1">Heading 1</option>
+        <option value="h2">Heading 2</option>
+        <option value="h3">Heading 3</option>
+        <option value="blockquote">Quote</option>
+      </select>
+      <select class="ntb-select" onchange="execCmdFS('fontName',this.value);this.value=''" title="Font">
+        <option value="">Font</option>
+        <option value="Syne">Syne</option>
+        <option value="Georgia">Georgia</option>
+        <option value="Arial">Arial</option>
+        <option value="Courier New">Mono</option>
+      </select>
+      <select class="ntb-select" onchange="execCmdFS('fontSize',this.value);this.value=''" title="Size">
+        <option value="">Size</option>
+        <option value="1">XS</option><option value="2">S</option><option value="3">M</option>
+        <option value="4">L</option><option value="5">XL</option><option value="6">XXL</option>
+      </select>
+      <div class="ntb-sep"></div>
+      <button class="ntb" onclick="execCmdFS('bold')"><b>B</b></button>
+      <button class="ntb" onclick="execCmdFS('italic')"><i>I</i></button>
+      <button class="ntb" onclick="execCmdFS('underline')"><u>U</u></button>
+      <button class="ntb" onclick="execCmdFS('strikeThrough')"><s>S</s></button>
+      <div class="ntb-sep"></div>
+      <input class="ntb-color" type="color" value="#e8e8f4" onchange="execCmdFS('foreColor',this.value)" title="Text color">
+      <input class="ntb-color" type="color" value="#7c6aff" onchange="execCmdFS('hiliteColor',this.value)" title="Highlight">
+      <div class="ntb-sep"></div>
+      <button class="ntb" onclick="execCmdFS('insertUnorderedList')">• List</button>
+      <button class="ntb" onclick="execCmdFS('insertOrderedList')">1. List</button>
+      <div class="ntb-sep"></div>
+      <button class="ntb" onclick="execCmdFS('justifyLeft')">⬤L</button>
+      <button class="ntb" onclick="execCmdFS('justifyCenter')">◎</button>
+      <button class="ntb" onclick="execCmdFS('justifyRight')">R⬤</button>
+      <div class="ntb-sep"></div>
+      <button class="ntb" onclick="execCmdFS('indent')">→</button>
+      <button class="ntb" onclick="execCmdFS('outdent')">←</button>
+      <button class="ntb" onclick="insertHRFS()">—</button>
+      <button class="ntb" onclick="insertLinkFS()">🔗</button>
+      <div class="ntb-sep"></div>
+      <button class="ntb" onclick="execCmdFS('removeFormat')">✕ fmt</button>
+    </div>
+    <button id="nfs-close" onclick="closeNotesFS()">✕ Close</button>
+  </div>
+  <div id="nfs-body">
+    <div id="nfs-editor" contenteditable="true" data-placeholder="Start writing…" oninput="onNFSInput()"></div>
+  </div>
+</div>
+
+<div id="pmod">
+  <div class="mcard">
+    <h3>New Mind Map</h3>
+    <div class="mfl">Name</div>
+    <input type="text" id="pname" placeholder="My Mind Map…">
+    <div class="mfl">Color</div>
+    <div class="pcgrid" id="pcgrid"></div>
+    <div class="mact">
+      <button class="bcnl" onclick="closePMod()">Cancel</button>
+      <button class="bp" onclick="createProj()">Create →</button>
+    </div>
+  </div>
+</div>
+
+<div id="hints">
+  <span class="hint"><kbd>Left drag</kbd> orbit</span>
+  <span class="hint"><kbd>Right drag</kbd> pan</span>
+  <span class="hint"><kbd>Scroll</kbd> zoom</span>
+  <span class="hint"><kbd>Click node</kbd> edit</span>
+  <span class="hint"><kbd>Dbl-click canvas</kbd> add node</span>
+  <span class="hint"><kbd>Ctrl+Z/Y</kbd> undo/redo</span>
+</div>
+<div id="toast"></div>
+
+<script>
+// ── SUPABASE ──
+const sb = supabase.createClient(
+  'https://hsmtguwmdxmjaazvkvpb.supabase.co',
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhzbXRndXdtZHhtamFhenZrdnBiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg3ODcxODgsImV4cCI6MjA5NDM2MzE4OH0.iEDV4gcDr2LedgaKEG4vZTPUcYdv74GNfRydLBSaPK4'
+);
+let CU = null, isTest = false;
+
+function loginTest(){
+  isTest = true;
+  CU = { id: 'test', email: 'test@mindspace' };
+  onLogin(CU);
+  showToast('Test mode — changes not saved to cloud');
+}
+
+// ── TAGS (global, shared across all projects) ──
+// Each tag: { id, name, color }
+let tags = [
+  { id: 't1', name: 'Concept', color: '#7c6aff' },
+  { id: 't2', name: 'Memory',  color: '#ff6a9b' },
+  { id: 't3', name: 'Idea',    color: '#6affd4' },
+  { id: 't4', name: 'Root',    color: '#ffd06a' },
+];
+let tagIdCounter = 5;
+let editingTagId = null; // which tag is currently being edited
+
+// ── PROJECT COLORS ──
+const PROJ_COLORS = ['#7c6aff','#ff6a9b','#6affd4','#ffd06a','#60a5fa','#fb923c','#e879f9','#34d399','#f87171','#38bdf8'];
+let selPCol = PROJ_COLORS[0];
+
+// ── AUTH BG ANIMATION ──
+(function(){
+  const ac = document.getElementById('abg');
+  ac.width = window.innerWidth; ac.height = window.innerHeight;
+  const x = ac.getContext('2d');
+  const P = Array.from({length:55}, () => ({
+    x: Math.random()*ac.width, y: Math.random()*ac.height,
+    vx: (Math.random()-.5)*.4, vy: (Math.random()-.5)*.4, r: Math.random()*2+1
+  }));
+  (function fr(){
+    x.clearRect(0,0,ac.width,ac.height);
+    P.forEach(p=>{p.x+=p.vx;p.y+=p.vy;if(p.x<0||p.x>ac.width)p.vx*=-1;if(p.y<0||p.y>ac.height)p.vy*=-1;x.beginPath();x.arc(p.x,p.y,p.r,0,Math.PI*2);x.fillStyle='rgba(124,106,255,.5)';x.fill()});
+    P.forEach((a,i)=>P.forEach((b,j)=>{if(i>=j)return;const dx=a.x-b.x,dy=a.y-b.y,d=Math.sqrt(dx*dx+dy*dy);if(d<120){x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.strokeStyle=`rgba(124,106,255,${.15*(1-d/120)})`;x.lineWidth=.5;x.stroke()}}));
+    requestAnimationFrame(fr);
+  })();
+})();
+
+function buildPCGrid(){
+  const g = document.getElementById('pcgrid'); g.innerHTML = ''; selPCol = PROJ_COLORS[0];
+  PROJ_COLORS.forEach((c,i)=>{
+    const s = document.createElement('div');
+    s.className = 'pcsw'+(i===0?' on':''); s.style.background = c;
+    s.onclick = ()=>{document.querySelectorAll('.pcsw').forEach(x=>x.classList.remove('on'));s.classList.add('on');selPCol=c};
+    g.appendChild(s);
+  });
+}
+
+// ── AUTH ──
+function stab(t){
+  document.getElementById('lform').style.display = t==='login'?'':'none';
+  document.getElementById('sform').style.display = t==='signup'?'':'none';
+  document.querySelectorAll('.atab').forEach((b,i)=>b.classList.toggle('on',(i===0&&t==='login')||(i===1&&t==='signup')));
+  document.getElementById('aerr').classList.remove('on');
+}
+function showErr(m){const e=document.getElementById('aerr');e.textContent=m;e.classList.add('on')}
+
+async function doLogin(){
+  const email=document.getElementById('le').value.trim(),pass=document.getElementById('lp').value;
+  if(!email||!pass)return showErr('Fill in all fields.');
+  const btn=document.querySelector('#lform .abtn');btn.disabled=true;btn.textContent='Signing in…';
+  try{
+    const{data,error}=await sb.auth.signInWithPassword({email,password:pass});
+    btn.disabled=false;btn.textContent='Sign In →';
+    if(error)return showErr(error.message);
+    isTest=false;onLogin(data.user);
+  }catch(e){btn.disabled=false;btn.textContent='Sign In →';showErr('Cannot reach server. Use the Test Account above to preview.')}
+}
+async function doSignup(){
+  const email=document.getElementById('se').value.trim(),pass=document.getElementById('sp').value;
+  if(!email||!pass)return showErr('Fill in all fields.');
+  if(pass.length<6)return showErr('Password min. 6 characters.');
+  const btn=document.querySelector('#sform .abtn');btn.disabled=true;btn.textContent='Creating…';
+  try{
+    const{data,error}=await sb.auth.signUp({email,password:pass});
+    btn.disabled=false;btn.textContent='Create Account →';
+    if(error)return showErr(error.message);
+    if(data.user&&!data.session)return showErr('Check your email to confirm, then sign in.');
+    if(data.user){isTest=false;onLogin(data.user);}
+  }catch(e){btn.disabled=false;btn.textContent='Create Account →';showErr('Cannot reach server. Use the Test Account above to preview.')}
+}
+async function doLogout(){
+  if(!isTest)await sb.auth.signOut();
+  CU=null;isTest=false;projs=[];aPid=null;nodes=[];edges=[];selId=null;
+  document.getElementById('app').classList.remove('on');
+  document.getElementById('auth').style.display='flex';
+}
+function onLogin(u){
+  CU=u;
+  document.getElementById('auth').style.display='none';
+  document.getElementById('app').classList.add('on');
+  const badge=document.getElementById('ubadge'),uname=document.getElementById('uname');
+  if(isTest){badge.innerHTML='<span class="testbadge">TEST</span>';uname.textContent='exit';}
+  else{badge.innerHTML='';uname.textContent=u.email.split('@')[0]+' · sign out';}
+  resize();
+  if(isTest)loadTestProjs();else loadProjs();
+}
+sb.auth.getSession().then(({data})=>{if(data.session){isTest=false;onLogin(data.session.user)}});
+
+// ── PROJECTS ──
+let projs=[],aPid=null,pidCounter=1;
+
+function loadTestProjs(){
+  const d=mkSeed();
+  projs=[{id:'test-1',name:'My First Map',color:PROJ_COLORS[0],md:JSON.stringify(d)}];
+  switchProj('test-1');renderPTabs();
+}
+async function loadProjs(){
+  const{data,error}=await sb.from('mindmaps').select('*').eq('user_id',CU.id).order('updated_at',{ascending:false});
+  if(error||!data||!data.length){await createProjDB('My First Map',PROJ_COLORS[0],true);}
+  else{projs=data.map(r=>({id:r.id,name:r.name||'Mind Map',color:r.color||PROJ_COLORS[0],md:r.data}));switchProj(projs[0].id);}
+  renderPTabs();
+}
+async function createProjDB(name,color,seed=false){
+  if(isTest){const id='test-'+(pidCounter++);projs.unshift({id,name,color,md:JSON.stringify(mkSeed())});switchProj(id);renderPTabs();return;}
+  const md=seed?JSON.stringify(mkSeed()):null;
+  const{data,error}=await sb.from('mindmaps').insert({user_id:CU.id,name,color,data:md,updated_at:new Date().toISOString()}).select().single();
+  if(error){showToast('Error: '+error.message);return;}
+  projs.unshift({id:data.id,name,color,md});switchProj(data.id);renderPTabs();
+}
+function renderPTabs(){
+  const bar=document.getElementById('pbar');
+  bar.querySelectorAll('.ptab').forEach(t=>t.remove());
+  const addBtn=bar.querySelector('.pnew');
+  projs.forEach(p=>{
+    const t=document.createElement('button');
+    t.className='ptab'+(p.id===aPid?' on':'');
+    t.innerHTML=`<span class="pdot" style="background:${p.color}"></span>${p.name}<button class="pcls" onclick="event.stopPropagation();delProj('${p.id}')">×</button>`;
+    t.onclick=()=>switchProj(p.id);bar.insertBefore(t,addBtn);
+  });
+}
+function switchProj(id){
+  if(aPid&&aPid!==id)doSave(aPid);
+  aPid=id;const p=projs.find(x=>x.id===id);if(!p)return;
+  try{
+    if(p.md){const d=JSON.parse(p.md);nodes=d.nodes||[];edges=d.edges||[];nextId=d.nextId||(nodes.length+1);
+      if(d.tags)tags=d.tags; // load saved tags
+      tagIdCounter=Math.max(1,...tags.map(t=>parseInt(String(t.id).replace(/\D/g,''))||0))+1;
+      nodes.forEach(n=>n.pulse=Math.random()*Math.PI*2);}
+    else{const d=mkSeed();nodes=d.nodes;edges=d.edges;nextId=d.nextId;}
+  }catch{const d=mkSeed();nodes=d.nodes;edges=d.edges;nextId=d.nextId;}
+  deselectN();undoStack=[];redoStack=[];renderPTabs();setSaveUI('saved');
+}
+async function delProj(id){
+  if(projs.length<=1){showToast('Cannot delete last map');return;}
+  projs=projs.filter(p=>p.id!==id);
+  if(!isTest)await sb.from('mindmaps').delete().eq('id',id);
+  if(aPid===id)switchProj(projs[0].id);else renderPTabs();
+  showToast('Map deleted');
+}
+function openPMod(){buildPCGrid();document.getElementById('pname').value='';document.getElementById('pmod').classList.add('on');setTimeout(()=>document.getElementById('pname').focus(),50);}
+function closePMod(){document.getElementById('pmod').classList.remove('on');}
+async function createProj(){const n=document.getElementById('pname').value.trim()||'New Map';closePMod();await createProjDB(n,selPCol,true);}
+
+// ── CANVAS ──
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+let W,H;
+function resize(){W=canvas.width=window.innerWidth;H=canvas.height=window.innerHeight;}
+resize();window.addEventListener('resize',resize);
+
+const cam={rotX:.35,rotY:-.4,dist:900,zoom:1,tzoom:1,tx:0,ty:0,ttx:0,tty:0,cx:0,cy:0,cz:0,tcx:0,tcy:0,tcz:0};
+let mode='select',cSrc=null,nodes=[],edges=[],selId=null,selEdge=null,nextId=1,mpos=null;
+let visDepth=3,visibleIds=null,visibleDist=new Map();
+let undoStack=[],redoStack=[],isRestoring=false;
+let dragType=null,touchPanStart=null;
+function clampCam(){
+  cam.tx=Math.max(-2200,Math.min(2200,cam.tx));
+  cam.ty=Math.max(-1600,Math.min(1600,cam.ty));
+  cam.dist=Math.max(300,Math.min(2500,cam.dist));
+  cam.tzoom=Math.max(.25,Math.min(4,cam.tzoom||cam.zoom||1));
+  cam.zoom=Math.max(.25,Math.min(4,cam.zoom||cam.tzoom||1));
+}
+function exportData(){
+  // Do not save transient render-only fields; keeps undo/cloud data small and prevents stale hitboxes.
+  return {
+    nodes:nodes.map(({_sx,_sy,_sr,_depth,_p,selT,...n})=>n),
+    edges:[...edges],
+    nextId,
+    tags:[...tags]
+  };
+}
+function snapshot(){return JSON.stringify(exportData());}
+function restore(st){try{const d=JSON.parse(st);nodes=d.nodes||[];edges=d.edges||[];nextId=d.nextId||1;tags=d.tags||tags;nodes.forEach(n=>n.pulse=Math.random()*Math.PI*2);selId=null;selEdge=null;deselectN();triggerAutosave();}catch(e){}}
+function pushHistory(){if(isRestoring)return;undoStack.push(snapshot());if(undoStack.length>80)undoStack.shift();redoStack=[];}
+function undo(){if(!undoStack.length){showToast('Nothing to undo');return;}redoStack.push(snapshot());isRestoring=true;restore(undoStack.pop());isRestoring=false;showToast('Undo');}
+function redo(){if(!redoStack.length){showToast('Nothing to redo');return;}undoStack.push(snapshot());isRestoring=true;restore(redoStack.pop());isRestoring=false;showToast('Redo');}
+function setVisDepth(v){visDepth=Math.max(1,Math.min(8,parseInt(v)||3));updateVisibility();}
+function updateVisibility(){visibleIds=null;visibleDist=new Map();if(selId===null)return;const q=[selId];visibleDist.set(selId,0);for(let qi=0;qi<q.length;qi++){const id=q[qi],d=visibleDist.get(id);if(d>=visDepth)continue;edges.forEach(e=>{let nb=null;if(e.from===id)nb=e.to;else if(e.to===id)nb=e.from;if(nb!==null&&!visibleDist.has(nb)){visibleDist.set(nb,d+1);q.push(nb);}});}visibleIds=new Set(visibleDist.keys());}
+function isVisibleNode(n){return !visibleIds||visibleIds.has(n.id);}
+function edgeKey(e){return [Math.min(e.from,e.to),Math.max(e.from,e.to)].join('-');}
+function isSelectedEdge(e){return selEdge&&edgeKey(e)===selEdge;}
+function focusNode(id){focusCameraOnNode(id);}
+
+
+// ── SEED DATA ──
+function mkSeed(){
+  const nd={id:1,x:0,y:0,z:0,label:'',tagId:null,color:'#888888',notes:'',memories:[],r:28,pulse:Math.random()*Math.PI*2};
+  return{nodes:[nd],edges:[],nextId:2,tags:[...tags]};
+}
+
+// Get the color for a node (from its tag, or default)
+function nodeColor(nd){
+  if(nd.tagId){
+    const t=tags.find(t=>t.id===nd.tagId);
+    if(t)return t.color;
+  }
+  return nd.color||'#888888'; // fallback for old/default nodes
+}
+
+// ── 3D PROJECTION ──
+function proj(x,y,z){
+  x-=cam.cx;
+  y-=cam.cy;
+  z-=cam.cz;
+
+  const cY=Math.cos(cam.rotY),sY=Math.sin(cam.rotY);
+  let rx=x*cY-z*sY,rz=x*sY+z*cY,ry=y;
+
+  const cX=Math.cos(cam.rotX),sX=Math.sin(cam.rotX);
+  let ry2=ry*cX-rz*sX,rz2=ry*sX+rz*cX;
+
+  // Guard the perspective denominator. When the camera gets inside/very near
+  // the network, f + rz2 + 300 can approach 0 or go negative. That makes
+  // scale infinite/huge, which can freeze the canvas renderer.
+  const f=cam.dist,off=selId!==null?-147:0;
+  const rawDen=f+rz2+300;
+  const den=Math.max(120,rawDen);
+  const perspSc=Math.min(3.25,Math.max(.08,f/den));
+  const sc=perspSc*(cam.zoom||1);
+
+  return{
+    sx:rx*sc+W/2+cam.tx+off,
+    sy:ry2*sc+H/2+cam.ty,
+    scale:sc,
+    depth:rz2,
+    clipped:rawDen<120
+  };
+}
+function h2r(h){if(!h||h.length<7)return'124,106,255';const r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),b=parseInt(h.slice(5,7),16);return isNaN(r)?'124,106,255':`${r},${g},${b}`;}
+
+const EDGE_ARC_RATIO=.18; // same visual arcness: bend scales with projected connection length
+function edgeCurve(n1,n2,e){
+  const p1=n1._p||proj(n1.x,n1.y,n1.z),p2=n2._p||proj(n2.x,n2.y,n2.z);
+  const dx=p2.sx-p1.sx,dy=p2.sy-p1.sy,len=Math.max(1,Math.hypot(dx,dy));
+  const mx=(p1.sx+p2.sx)/2,my=(p1.sy+p2.sy)/2;
+  const a=Math.min(e.from,e.to),b=Math.max(e.from,e.to);
+  const sign=(((a*73856093)^(b*19349663))&1)?1:-1;
+  const bend=len*EDGE_ARC_RATIO;
+  const cx=mx+(-dy/len)*bend*sign,cy=my+(dx/len)*bend*sign;
+  return{p1,p2,cx,cy,mx:(p1.sx+2*cx+p2.sx)/4,my:(p1.sy+2*cy+p2.sy)/4};
+}
+function distToQuad(px,py,p1x,p1y,cx,cy,p2x,p2y){
+  let best=Infinity,lx=p1x,ly=p1y;
+  for(let i=1;i<=18;i++){
+    const t=i/18,mt=1-t;
+    const x=mt*mt*p1x+2*mt*t*cx+t*t*p2x;
+    const y=mt*mt*p1y+2*mt*t*cy+t*t*p2y;
+    best=Math.min(best,distToSeg(px,py,lx,ly,x,y));
+    lx=x;ly=y;
+  }
+  return best;
+}
+
+function nodeOpacity(id){
+  if(!visibleIds)return 1;
+  const d=visibleDist.get(id);
+  if(d===undefined)return 0;
+  if(d<=1)return 1;
+  if(d===2)return .67;
+  if(d===3)return .33;
+  return 0;
+}
+
+function animateCamera(){
+  const ease=.08;
+  cam.cx+=(cam.tcx-cam.cx)*ease;
+  cam.cy+=(cam.tcy-cam.cy)*ease;
+  cam.cz+=(cam.tcz-cam.cz)*ease;
+  cam.tx+=(cam.ttx-cam.tx)*ease;
+  cam.ty+=(cam.tty-cam.ty)*ease;
+
+  // Smooth true zoom: wheel/touch changes the target zoom,
+  // render zoom eases toward it so scrolling does not feel jumpy.
+  if(typeof cam.tzoom!=='number')cam.tzoom=cam.zoom||1;
+  cam.zoom+=(cam.tzoom-cam.zoom)*.16;
+  if(Math.abs(cam.tzoom-cam.zoom)<.001)cam.zoom=cam.tzoom;
+}
+
+function updateSelectionTransitions(){
+  nodes.forEach(n=>{
+    if(typeof n.selT!=='number')n.selT=0;
+    const target=n.id===selId?1:0;
+    n.selT+=(target-n.selT)*.12;
+    if(Math.abs(target-n.selT)<.001)n.selT=target;
+  });
+}
+
+function focusCameraOnNode(id){
+  const n=nodes.find(n=>n.id===id);
+  if(!n)return;
+  cam.tcx=n.x;
+  cam.tcy=n.y;
+  cam.tcz=n.z;
+  cam.ttx=0;
+  cam.tty=0;
+}
+
+
+document.getElementById('nlbl').addEventListener('input',()=>{
+  const n=nodes.find(n=>n.id===selId);
+  if(!n)return;
+  n.label=document.getElementById('nlbl').value;
+  triggerAutosave();
+});
+
+document.getElementById('nnotes').addEventListener('input',()=>{
+  const n=nodes.find(n=>n.id===selId);
+  if(!n)return;
+  n.notes=document.getElementById('nnotes').innerHTML;
+  triggerAutosave();
+});
+
+document.getElementById('minp').addEventListener('keydown',e=>{
+  if(e.key==='Enter')setTimeout(triggerAutosave,10);
+});
+
+
+// ── DRAW ──
+function drawAtm(){
+  const g=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,Math.max(W,H)*.7);
+  g.addColorStop(0,'#0d0d1f');g.addColorStop(1,'#07070f');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  ctx.globalAlpha=.055;
+  for(let i=-10;i<=10;i++){
+    const s=120,p1=proj(i*s,200,-10*s),p2=proj(i*s,200,10*s),p3=proj(-10*s,200,i*s),p4=proj(10*s,200,i*s);
+    ctx.beginPath();ctx.moveTo(p1.sx,p1.sy);ctx.lineTo(p2.sx,p2.sy);ctx.strokeStyle='#7c6aff';ctx.lineWidth=.5;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(p3.sx,p3.sy);ctx.lineTo(p4.sx,p4.sy);ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+}
+
+function drawEdge(n1,n2,e){
+  const cv=edgeCurve(n1,n2,e),p1=cv.p1,p2=cv.p2;
+  const fade=Math.min(nodeOpacity(n1.id),nodeOpacity(n2.id));
+  if(fade<=0)return;
+  const avgSc=(p1.scale+p2.scale)/2,lw=Math.max(1.2,Math.min(3,avgSc*2.5));
+  ctx.beginPath();ctx.moveTo(p1.sx,p1.sy);ctx.quadraticCurveTo(cv.cx,cv.cy,p2.sx,p2.sy);
+  ctx.strokeStyle=isSelectedEdge(e)?'rgba(255,208,106,.95)':`rgba(255,255,255,${0.35*fade})`;
+  ctx.lineWidth=isSelectedEdge(e)?lw+2:lw;ctx.setLineDash(isSelectedEdge(e)?[]:[7,9]);ctx.stroke();ctx.setLineDash([]);
+  if(isSelectedEdge(e)){ctx.beginPath();ctx.arc(cv.mx,cv.my,6,0,Math.PI*2);ctx.fillStyle='rgba(255,208,106,.95)';ctx.fill();}
+}
+function drawNode(nd,opacity=1){
+  if(opacity<=0)return;
+  const p=nd._p||proj(nd.x,nd.y,nd.z),s=p.scale,r=nd.r*s;
+  ctx.globalAlpha=opacity;
+  const color=nodeColor(nd),rgb=h2r(color),isSel=nd.id===selId,selT=nd.selT||0;
+  nd.pulse+=.02;let pr=(r+Math.sin(nd.pulse)*1.5*s)*(1+selT*.18);
+  const gr=ctx.createRadialGradient(p.sx,p.sy,pr*.4,p.sx,p.sy,pr*(2.2+selT*1.1));
+  gr.addColorStop(0,`rgba(${rgb},${.15+selT*.17})`);gr.addColorStop(1,`rgba(${rgb},0)`);
+  ctx.beginPath();ctx.arc(p.sx,p.sy,pr*(2.2+selT*1.1),0,Math.PI*2);ctx.fillStyle=gr;ctx.fill();
+  const cg=ctx.createRadialGradient(p.sx-r*.3,p.sy-r*.3,r*.1,p.sx,p.sy,pr);
+  cg.addColorStop(0,`rgba(${rgb},.95)`);cg.addColorStop(.6,`rgba(${rgb},.72)`);cg.addColorStop(1,`rgba(${rgb},.2)`);
+  ctx.beginPath();ctx.arc(p.sx,p.sy,pr,0,Math.PI*2);ctx.fillStyle=cg;ctx.fill();
+  if(selT>.01){
+    ctx.beginPath();
+    ctx.arc(p.sx,p.sy,pr+(4+10*(1-selT))*s,0,Math.PI*2);
+    ctx.strokeStyle=`rgba(${rgb},${.8*selT})`;
+    ctx.lineWidth=(1.2+1.2*selT)*s;
+    ctx.stroke();
+  }
+  if(mode==='connect'&&cSrc===nd.id){ctx.beginPath();ctx.arc(p.sx,p.sy,pr+9*s,0,Math.PI*2);ctx.strokeStyle='rgba(255,240,80,.9)';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.stroke();ctx.setLineDash([]);}
+  const fs=Math.max(9,Math.min(14,12*s));
+  ctx.font=`600 ${fs}px 'Syne',sans-serif`;ctx.fillStyle=`rgba(232,232,244,${Math.min(1,s*1.6)})`;
+  ctx.textAlign='center';ctx.textBaseline='middle';if(nd.label)ctx.fillText(nd.label,p.sx,p.sy+pr+fs*.9);
+
+  // Show tag name below the node label
+  if(nd.tagId){
+    const t=tags.find(t=>t.id===nd.tagId);
+    if(t){
+      const tfs=Math.max(7,Math.min(10,9*s));
+      ctx.font=`500 ${tfs}px 'DM Mono',monospace`;
+      ctx.fillStyle=`rgba(${h2r(t.color)},.7)`;
+      ctx.fillText(t.name,p.sx,p.sy+pr+fs*.9+tfs*1.4);
+    }
+  }
+
+  if(nd.memories&&nd.memories.length>0){
+    const bx=p.sx+pr*.7,by=p.sy-pr*.7,br=Math.max(7,8*s);
+    ctx.beginPath();ctx.arc(bx,by,br,0,Math.PI*2);ctx.fillStyle='#ff6a9b';ctx.fill();
+    ctx.font=`700 ${Math.max(7,9*s)}px 'DM Mono',monospace`;ctx.fillStyle='#fff';ctx.fillText(nd.memories.length,bx,by);
+  }
+  nd._sx=p.sx;nd._sy=p.sy;nd._sr=pr;nd._depth=p.depth;
+  ctx.globalAlpha=1;
+  ctx.globalAlpha=1;
+}
+
+function render(){
+  animateCamera();
+  updateSelectionTransitions();
+  ctx.clearRect(0,0,W,H);drawAtm();
+
+  // Build per-frame caches once. This avoids repeated O(nodes × edges) lookups while panning.
+  const nodeMap=new Map(nodes.map(n=>[n.id,n]));
+  const visibleNodes=nodes.filter(n=>nodeOpacity(n.id)>0);
+  visibleNodes.forEach(n=>{n._p=proj(n.x,n.y,n.z);});
+
+  const srt=visibleNodes.sort((a,b)=>b._p.depth-a._p.depth);
+  edges.forEach(e=>{
+    const n1=nodeMap.get(e.from),n2=nodeMap.get(e.to);
+    if(n1&&n2&&nodeOpacity(n1.id)>0&&nodeOpacity(n2.id)>0)drawEdge(n1,n2,e);
+  });
+  srt.forEach(n=>drawNode(n,nodeOpacity(n.id)));
+
+  if(mode==='connect'&&cSrc!==null&&mpos){
+    const src=nodeMap.get(cSrc);
+    if(src){const p=src._p||proj(src.x,src.y,src.z);ctx.beginPath();ctx.moveTo(p.sx,p.sy);ctx.lineTo(mpos.x,mpos.y);ctx.strokeStyle='rgba(255,240,80,.65)';ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.stroke();ctx.setLineDash([]);}
+  }
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+
+function findChildPosition(base){
+  const len=340;let best=null,bscore=-1;
+  for(let i=0;i<40;i++){
+    const a=Math.random()*Math.PI*2,b=(Math.random()-.5)*Math.PI*.7;
+    const cand={x:base.x+Math.cos(a)*Math.cos(b)*len,y:base.y+Math.sin(b)*len,z:base.z+Math.sin(a)*Math.cos(b)*len};
+    const nearest=Math.min(...nodes.map(n=>Math.hypot(cand.x-n.x,cand.y-n.y,cand.z-n.z)));
+    if(nearest>bscore){bscore=nearest;best=cand;}
+  }
+  return best||{x:base.x+len,y:base.y,z:base.z};
+}
+
+// ── MOUSE / TOUCH ──
+let isDrag=false,ds=null,cs=null,lastTouchDist=null;
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('mousemove',e=>{
+  mpos={x:e.clientX,y:e.clientY};
+  if(!isDrag||!ds)return;
+  const dx=e.clientX-ds.x,dy=e.clientY-ds.y;
+  if(dragType==='orbit'){cam.rotY=cs.rotY+dx*.006;cam.rotX=Math.max(-1.4,Math.min(1.4,cs.rotX+dy*.006));}
+  else if(dragType==='pan'){cam.tx=cs.tx+dx;cam.ty=cs.ty+dy;cam.ttx=cam.tx;cam.tty=cam.ty;clampCam();}
+});
+canvas.addEventListener('mousedown',e=>{
+  if(e.button===0){dragType='orbit';}
+  else if(e.button===2){dragType='pan';}
+  else return;
+  isDrag=true;ds={x:e.clientX,y:e.clientY};cs={rotX:cam.rotX,rotY:cam.rotY,tx:cam.tx,ty:cam.ty};
+});
+canvas.addEventListener('mouseup',e=>{if(!isDrag)return;const dx=Math.abs(e.clientX-ds.x),dy=Math.abs(e.clientY-ds.y),was=dragType;isDrag=false;dragType=null;if(was==='orbit'&&dx<5&&dy<5)onClick(e.clientX,e.clientY);ds=null;});
+canvas.addEventListener('wheel',e=>{
+  // Mouse wheel is now true zoom, not perspective/depth change.
+  // cam.dist stays fixed, so perspective does not shift when zooming.
+  const zoomFactor=Math.exp(-e.deltaY*.0012);
+  cam.tzoom=(cam.tzoom||cam.zoom||1)*zoomFactor;
+  clampCam();
+  e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchstart',e=>{if(e.touches.length===2){touchPanStart={x:(e.touches[0].clientX+e.touches[1].clientX)/2,y:(e.touches[0].clientY+e.touches[1].clientY)/2,tx:cam.tx,ty:cam.ty};lastTouchDist=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);e.preventDefault();}}, {passive:false});
+canvas.addEventListener('touchmove',e=>{if(e.touches.length===2&&touchPanStart){const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;cam.tx=touchPanStart.tx+(mx-touchPanStart.x);cam.ty=touchPanStart.ty+(my-touchPanStart.y);const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(lastTouchDist){cam.tzoom=(cam.tzoom||cam.zoom||1)*(d/lastTouchDist);}lastTouchDist=d;clampCam();e.preventDefault();}}, {passive:false});
+canvas.addEventListener('touchend',()=>{touchPanStart=null;lastTouchDist=null;});
+canvas.addEventListener('dblclick',e=>{
+  pushHistory();
+  const pid=selId,base=pid?nodes.find(n=>n.id===pid):null;
+  let nx=0,ny=0,nz=0;
+  if(base){const pos=findChildPosition(base);nx=pos.x;ny=pos.y;nz=pos.z;} else {const invZoom=1/(cam.zoom||1);nx=(e.clientX-W/2)*(cam.dist/900)*.8*invZoom;ny=(e.clientY-92-H/2)*(cam.dist/900)*.8*invZoom;nz=(Math.random()-.5)*200;}
+  const nd=mkNode(nx,ny,nz,'',null);nodes.push(nd);
+  if(pid!==null)edges.push({from:pid,to:nd.id});
+  selectN(nd.id,true);triggerAutosave();showToast(pid?'Untitled node added & connected':'Untitled node added');
+});
+
+function onClick(cx,cy){
+  const hit=getAt(cx,cy);
+  const ehit=hit?null:getEdgeAt(cx,cy);
+  if(mode==='select'){
+    if(hit)selectN(hit.id,true);
+    else if(ehit){selId=null;document.getElementById('panel').classList.remove('on');selEdge=edgeKey(ehit);showToast('Connection selected');}
+    else {deselectN();selEdge=null;}
+  } else if(mode==='connect'){
+    if(!hit)return;
+    if(cSrc===null){cSrc=hit.id;showToast('Now click the target node');}
+    else{
+      if(cSrc!==hit.id){const ex=edges.some(e=>(e.from===cSrc&&e.to===hit.id)||(e.from===hit.id&&e.to===cSrc));if(!ex){pushHistory();edges.push({from:cSrc,to:hit.id});triggerAutosave();showToast('Connected!');}else showToast('Already connected');}
+      cSrc=null;
+    }
+  }
+}
+function getAt(cx,cy){
+  const srt=[...nodes].filter(isVisibleNode).sort((a,b)=>proj(a.x,a.y,a.z).depth-proj(b.x,b.y,b.z).depth);
+  for(const n of srt){if(n._sx===undefined)continue;const dx=cx-n._sx,dy=cy-n._sy;if(Math.sqrt(dx*dx+dy*dy)<=n._sr+8)return n;}
+  return null;
+}
+function distToSeg(px,py,x1,y1,x2,y2){const A=px-x1,B=py-y1,C=x2-x1,D=y2-y1;const dot=A*C+B*D,len=C*C+D*D;let t=len?dot/len:0;t=Math.max(0,Math.min(1,t));const x=x1+C*t,y=y1+D*t;return Math.hypot(px-x,py-y);}
+function getEdgeAt(cx,cy){let best=null,bd=12;edges.forEach(e=>{const n1=nodes.find(n=>n.id===e.from),n2=nodes.find(n=>n.id===e.to);if(!n1||!n2||!isVisibleNode(n1)||!isVisibleNode(n2))return;const cv=edgeCurve(n1,n2,e);const d=distToQuad(cx,cy,cv.p1.sx,cv.p1.sy,cv.cx,cv.cy,cv.p2.sx,cv.p2.sy);if(d<bd){bd=d;best=e;}});return best;}
+document.addEventListener('keydown',e=>{
+  const typing=['INPUT','TEXTAREA'].includes(document.activeElement.tagName);
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!typing){e.preventDefault();undo();return;}
+  if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='y'||(e.shiftKey&&e.key.toLowerCase()==='z'))&&!typing){e.preventDefault();redo();return;}
+  if(e.key==='Escape'){deselectN();selEdge=null;cSrc=null;setMode('select');closeTagForm();closeTagEdit();}
+  if(e.key==='Delete'&&!typing){if(selEdge)deleteSelectedEdge();else if(selId!==null)delNode();}
+  if(e.key==='Enter'&&document.getElementById('minp')===document.activeElement)addMem();
+  if(e.key==='Enter'&&document.getElementById('pname')===document.activeElement)createProj();
+  if(e.key==='Enter'&&document.getElementById('new-tag-name')===document.activeElement)createTag();
+});
+document.getElementById('nlbl').addEventListener('input',autoUpdateNode);
+document.getElementById('nnotes').addEventListener('input',autoUpdateNode);
+
+function deleteSelectedEdge(){if(!selEdge){showToast('No connection selected');return;}pushHistory();edges=edges.filter(e=>edgeKey(e)!==selEdge);selEdge=null;updateVisibility();triggerAutosave();showToast('Connection deleted');}
+
+// ── NODE OPS ──
+function mkNode(x,y,z,l='',tagId=null){
+  return{id:nextId++,x,y,z,label:l,tagId,color:'#888888',notes:'',memories:[],r:28,pulse:Math.random()*Math.PI*2};
+}
+function addChild(){
+  if(selId===null)return;const par=nodes.find(n=>n.id===selId);if(!par)return;
+  pushHistory();
+  const pos=findChildPosition(par);
+  const nd=mkNode(pos.x,pos.y,pos.z,'',null);
+  nodes.push(nd);edges.push({from:par.id,to:nd.id});selectN(nd.id,true);triggerAutosave();showToast('Untitled connected node added');
+}
+
+
+// ── AUTO SAVE ──
+let autosaveTimer=null;
+
+function triggerAutosave(){
+  setSaveUI('unsaved');
+  clearTimeout(autosaveTimer);
+  autosaveTimer=setTimeout(()=>{
+    if(aPid)doSave(aPid);
+  },500);
+}
+
+// ── PANEL ──
+function selectN(id,autoFocus=false){
+  selId=id;selEdge=null;updateVisibility();const n=nodes.find(n=>n.id===id);if(!n)return;
+  document.getElementById('nlbl').value=n.label;
+  // Load notes HTML into the rich editor
+  const notesEl = document.getElementById('nnotes');
+  notesEl.innerHTML = n.notes || '';
+  // Sync to fullscreen editor if open
+  const nfsEl = document.getElementById('nfs-editor');
+  if(nfsEl) nfsEl.innerHTML = n.notes || '';
+  closeTagForm();closeTagEdit();
+  renderTagGrid(n);refreshMList(n);
+  document.getElementById('panel').classList.add('on');
+  focusCameraOnNode(id);
+  if(autoFocus){focusNode(id);setTimeout(()=>{const el=document.getElementById('nlbl');el.focus();el.select();},40);}
+}
+function deselectN(){selId=null;visibleIds=null;visibleDist=new Map();cam.tcx=0;cam.tcy=0;cam.tcz=0;cam.ttx=0;cam.tty=0;document.getElementById('panel').classList.remove('on');closeTagForm();closeTagEdit();}
+let nodeEditTimer=null,nodeEditActive=false;
+function autoUpdateNode(){
+  const n=nodes.find(n=>n.id===selId);if(!n)return;
+
+  // Put a whole typing burst into one undo step instead of one step per letter.
+  if(!nodeEditActive){
+    pushHistory();
+    nodeEditActive=true;
+  }
+  clearTimeout(nodeEditTimer);
+  nodeEditTimer=setTimeout(()=>{nodeEditActive=false;},900);
+
+  n.label=document.getElementById('nlbl').value.trim();
+  n.notes=document.getElementById('nnotes').innerHTML;
+  triggerAutosave();
+}
+function saveNode(){autoUpdateNode();}
+function delNode(){
+  if(selId===null)return;
+  pushHistory();
+  nodes=nodes.filter(n=>n.id!==selId);
+  edges=edges.filter(e=>e.from!==selId&&e.to!==selId);
+  deselectN();updateVisibility();triggerAutosave();showToast('Node deleted');
+}
+
+// ── TAG SYSTEM ──
+
+// Render the tag grid in the panel for the given node
+function renderTagGrid(nd){
+  const grid=document.getElementById('tag-grid');
+  grid.innerHTML='';
+
+  // Render each tag as a pill
+  tags.forEach(t=>{
+    const pill=document.createElement('div');
+    pill.className='tag-pill'+(nd.tagId===t.id?' active':'');
+    pill.style.borderColor=nd.tagId===t.id?t.color:'transparent';
+    pill.innerHTML=`
+      <span class="tag-dot" style="background:${t.color}"></span>
+      <span class="tag-name">${t.name}</span>
+      <button class="tag-rm" onclick="event.stopPropagation();deleteTag('${t.id}')" title="Delete tag">×</button>
+    `;
+    // Click pill = toggle tag on/off for this node
+    pill.onclick=()=>toggleTag(nd,t.id);
+    // Long press / right-click = edit tag
+    pill.oncontextmenu=(e)=>{e.preventDefault();openTagEdit(t.id);};
+    grid.appendChild(pill);
+  });
+
+  // "＋ New Tag" button
+  const newBtn=document.createElement('div');
+  newBtn.className='tag-new-btn';
+  newBtn.innerHTML='＋ New Tag';
+  newBtn.onclick=()=>openTagForm();
+  grid.appendChild(newBtn);
+
+  // Small hint
+  const hint=document.createElement('div');
+  hint.style.cssText='font-family:DM Mono,monospace;font-size:9px;color:var(--txd);margin-top:4px;width:100%';
+  hint.textContent='Right-click a tag to edit its name/color';
+  grid.appendChild(hint);
+}
+
+// Toggle a tag on or off for the current node
+function toggleTag(nd,tagId){
+  pushHistory();
+  if(nd.tagId===tagId){
+    nd.tagId=null; // detach tag
+  } else {
+    nd.tagId=tagId; // attach tag
+  }
+  renderTagGrid(nd);
+  triggerAutosave();
+}
+
+// Open the "create new tag" form
+function openTagForm(){
+  closeTagEdit();
+  document.getElementById('new-tag-name').value='';
+  document.getElementById('new-tag-color').value='#7c6aff';
+  document.getElementById('tag-create-form').classList.add('on');
+  setTimeout(()=>document.getElementById('new-tag-name').focus(),50);
+}
+function closeTagForm(){document.getElementById('tag-create-form').classList.remove('on');}
+
+// Create a new tag from the form
+function createTag(){
+  const name=document.getElementById('new-tag-name').value.trim();
+  if(!name)return;
+  pushHistory();
+  const color=document.getElementById('new-tag-color').value;
+  const newTag={id:'t'+(tagIdCounter++),name,color};
+  tags.push(newTag);
+  closeTagForm();
+  const nd=nodes.find(n=>n.id===selId);
+  if(nd)renderTagGrid(nd);
+  triggerAutosave();
+  showToast(`Tag "${name}" created`);
+}
+
+// Delete a tag (removes it from all nodes too)
+function deleteTag(tagId){
+  pushHistory();
+  tags=tags.filter(t=>t.id!==tagId);
+  nodes.forEach(n=>{if(n.tagId===tagId)n.tagId=null;}); // detach from all nodes
+  const nd=nodes.find(n=>n.id===selId);
+  if(nd)renderTagGrid(nd);
+  triggerAutosave();
+  showToast('Tag deleted');
+}
+
+// Open the tag editor for a specific tag (right-click)
+function openTagEdit(tagId){
+  closeTagForm();
+  editingTagId=tagId;
+  const t=tags.find(t=>t.id===tagId);if(!t)return;
+  document.getElementById('edit-tag-name').value=t.name;
+  document.getElementById('edit-tag-color').value=t.color;
+  document.getElementById('tag-edit-row').classList.add('on');
+  setTimeout(()=>document.getElementById('edit-tag-name').focus(),50);
+}
+function closeTagEdit(){
+  editingTagId=null;
+  document.getElementById('tag-edit-row').classList.remove('on');
+}
+
+// Live preview: update tag color in real-time as user drags the color picker
+function liveEditTag(){
+  if(!editingTagId)return;
+  const t=tags.find(t=>t.id===editingTagId);if(!t)return;
+  t.color=document.getElementById('edit-tag-color').value;
+  // Re-render tag grid so pill colors update immediately
+  const nd=nodes.find(n=>n.id===selId);
+  if(nd)renderTagGrid(nd);
+  // Nodes using this tag update automatically via nodeColor() in render loop.
+  triggerAutosave();
+}
+
+// Save the tag name + color changes
+function saveTagEdit(){
+  if(!editingTagId)return;
+  const t=tags.find(t=>t.id===editingTagId);if(!t)return;
+  t.name=document.getElementById('edit-tag-name').value.trim()||t.name;
+  t.color=document.getElementById('edit-tag-color').value;
+  closeTagEdit();
+  const nd=nodes.find(n=>n.id===selId);
+  if(nd)renderTagGrid(nd);
+  triggerAutosave();
+  showToast(`Tag "${t.name}" updated — all nodes with this tag changed color`);
+}
+
+function refreshMList(n){
+  const list=document.getElementById('mlist');list.innerHTML='';
+  (n.memories||[]).forEach((m,i)=>{const div=document.createElement('div');div.className='mtag';div.innerHTML=`<span class="mtext">${m}</span><button class="mrm" onclick="remMem(${i})">×</button>`;list.appendChild(div);});
+}
+function addMem(){const inp=document.getElementById('minp'),val=inp.value.trim();if(!val)return;const n=nodes.find(n=>n.id===selId);if(!n)return;pushHistory();n.memories=n.memories||[];n.memories.push(val);inp.value='';refreshMList(n);triggerAutosave();showToast('Memory added ♥');}
+function remMem(i){const n=nodes.find(n=>n.id===selId);if(!n)return;pushHistory();n.memories.splice(i,1);refreshMList(n);triggerAutosave();}
+
+function setMode(m){
+  mode=m;cSrc=null;
+  document.getElementById('bsel').classList.toggle('on',m==='select');
+  document.getElementById('bcon').classList.toggle('on',m==='connect');
+  canvas.style.cursor=m==='connect'?'cell':'default';
+  if(m==='connect')showToast('Click source node, then target node');
+}
+function resetCam(){cam.rotX=.35;cam.rotY=-.4;cam.dist=900;cam.zoom=cam.tzoom=1;cam.tx=cam.ty=cam.ttx=cam.tty=0;cam.cx=cam.cy=cam.cz=cam.tcx=cam.tcy=cam.tcz=0;}
+function autoLayout(){
+  if(!nodes.length)return;
+
+  const centerId=selId!==null?selId:(nodes[0]?nodes[0].id:null);
+  const center=nodes.find(nd=>nd.id===centerId)||nodes[0];
+  if(!center)return;
+
+  const ok=confirm('Are you sure you want to auto-layout this map?\n\nThis will move every node into a true 3D branch layout. Manual positions will be overwritten.');
+  if(!ok){showToast('Layout cancelled');return;}
+
+  pushHistory();
+
+  // Deterministic 3D layout. No force simulation, no infinite loop.
+  // Rule:
+  // - chains continue as straight lines
+  // - 3-way branching becomes a T-like structure
+  // - 4-way branching becomes a plus/cross
+  // - 6-way branching uses ±X, ±Y, ±Z style directions
+  // - larger branching uses a Fibonacci sphere distribution
+  const byId=new Map(nodes.map(nd=>[nd.id,nd]));
+  const adj=new Map(nodes.map(nd=>[nd.id,[]]));
+  edges.forEach(e=>{
+    if(adj.has(e.from)&&adj.has(e.to)){
+      adj.get(e.from).push(e.to);
+      adj.get(e.to).push(e.from);
+    }
+  });
+  adj.forEach(list=>list.sort((a,b)=>a-b));
+
+  const visited=new Set([center.id]);
+  const parent=new Map([[center.id,null]]);
+  const order=[center.id];
+
+  // Build a tree from the selected/root node. Extra graph edges still render,
+  // but positions come from a clean branch tree to avoid cyclic layout conflicts.
+  for(let i=0;i<order.length;i++){
+    const id=order[i];
+    for(const nb of (adj.get(id)||[])){
+      if(!visited.has(nb)){
+        visited.add(nb);
+        parent.set(nb,id);
+        order.push(nb);
+      }
+    }
+  }
+
+  // Disconnected nodes become separate root branches.
+  nodes.forEach(nd=>{
+    if(!visited.has(nd.id)){
+      visited.add(nd.id);
+      parent.set(nd.id,center.id);
+      order.push(nd.id);
+    }
+  });
+
+  const children=new Map(nodes.map(nd=>[nd.id,[]]));
+  for(const id of order){
+    const p=parent.get(id);
+    if(p!==null&&children.has(p))children.get(p).push(id);
+  }
+
+  // Vector helpers.
+  const v=(x,y,z)=>({x,y,z});
+  const add=(a,b)=>v(a.x+b.x,a.y+b.y,a.z+b.z);
+  const sub=(a,b)=>v(a.x-b.x,a.y-b.y,a.z-b.z);
+  const mul=(a,s)=>v(a.x*s,a.y*s,a.z*s);
+  const dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
+  const cross=(a,b)=>v(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
+  const len=a=>Math.hypot(a.x,a.y,a.z)||1;
+  const norm=a=>mul(a,1/len(a));
+  const neg=a=>v(-a.x,-a.y,-a.z);
+
+  function basisFromForward(forward){
+    const f=norm(forward||v(1,0,0));
+    // Pick an up vector that is not parallel to forward.
+    const ref=Math.abs(dot(f,v(0,1,0)))>.86?v(0,0,1):v(0,1,0);
+    const right=norm(cross(ref,f));
+    const up=norm(cross(f,right));
+    return {f,right,up};
+  }
+
+  function fibonacciDirs(n){
+    const dirs=[];
+    const ga=Math.PI*(3-Math.sqrt(5));
+    for(let i=0;i<n;i++){
+      const y=1-(i/(Math.max(1,n-1)))*2;
+      const r=Math.sqrt(Math.max(0,1-y*y));
+      const theta=ga*i;
+      dirs.push(v(Math.cos(theta)*r,y,Math.sin(theta)*r));
+    }
+    return dirs;
+  }
+
+  function localDirs(count,incomingDir,isRoot){
+    if(count<=0)return [];
+
+    const b=basisFromForward(incomingDir||v(1,0,0));
+    const F=b.f,R=b.right,U=b.up;
+
+    // Root has no parent, so use clean world-like axes.
+    if(isRoot){
+      if(count===1)return [F];
+      if(count===2)return [neg(F),F];                         // line
+      if(count===3)return [U,neg(R),R];                       // T
+      if(count===4)return [U,neg(U),neg(R),R];                // +
+      if(count===5)return [U,neg(U),neg(R),R,F];
+      if(count===6)return [F,neg(F),R,neg(R),U,neg(U)];       // ±X ±Y ±Z
+    }else{
+      // For a chain, keep going in the same direction.
+      if(count===1)return [F];
+
+      // For a non-root branch, preserve the trunk direction first, then spread
+      // remaining children around it in real 3D instead of flattening to a plane.
+      if(count===2)return [F,U];
+      if(count===3)return [F,neg(R),R];                       // T off the trunk
+      if(count===4)return [F,U,neg(R),R];                     // +
+      if(count===5)return [F,U,neg(U),neg(R),R];
+      if(count===6)return [F,neg(F),R,neg(R),U,neg(U)];
+    }
+
+    // For big fan-outs, distribute points on a sphere, then rotate them into
+    // this branch's local basis.
+    return fibonacciDirs(count).map(d=>{
+      return norm(add(add(mul(R,d.x),mul(U,d.y)),mul(F,d.z)));
+    });
+  }
+
+  const baseGap=360;
+  const depthGap=72;
+  const layoutJitter=34; // small 3D randomness so perfectly aligned branches stay readable
+
+  function randomJitter(dir,depth){
+    // Keep jitter perpendicular-ish to the branch direction, so spacing stays clean
+    // while lines do not overlap perfectly from the camera view.
+    const b=basisFromForward(dir||v(1,0,0));
+    const strength=layoutJitter*Math.max(.45,1-depth*.08);
+    const a=(Math.random()*2-1)*strength;
+    const c=(Math.random()*2-1)*strength;
+    const along=(Math.random()*2-1)*strength*.18;
+    return add(add(mul(b.right,a),mul(b.up,c)),mul(b.f,along));
+  }
+
+  // Place root.
+  center.x=0;center.y=0;center.z=0;
+
+  function place(id,pos,incomingDir,depth){
+    const nd=byId.get(id);
+    if(!nd)return;
+    nd.x=pos.x;nd.y=pos.y;nd.z=pos.z;
+
+    const kids=(children.get(id)||[]);
+    if(!kids.length)return;
+
+    const dirs=localDirs(kids.length,incomingDir,id===center.id);
+
+    kids.forEach((ch,i)=>{
+      const dir=dirs[i%dirs.length]||v(1,0,0);
+      const gap=baseGap+depth*depthGap;
+      let childPos=add(pos,mul(dir,gap));
+      if(id!==center.id || kids.length>1){
+        childPos=add(childPos,randomJitter(dir,depth));
+      }
+      place(ch,childPos,dir,depth+1);
+    });
+  }
+
+  place(center.id,v(0,0,0),v(1,0,0),0);
+
+  // If disconnected nodes were attached to the root only for layout but not by edges,
+  // this still places them around the root in 3D space.
+
+  focusCameraOnNode(center.id);
+  updateVisibility();
+  triggerAutosave();
+  showToast('True 3D layout applied with slight randomness');
+}
+
+// ── SAVE ──
+let saveTimer=null;
+function markUnsaved(){setSaveUI('unsaved');clearTimeout(saveTimer);saveTimer=setTimeout(()=>doSave(aPid),2000);}
+function setSaveUI(s){
+  const dot=document.getElementById('svd'),lbl=document.getElementById('svl');
+  dot.className='svdot'+(s==='saved'?' saved':s==='saving'?' saving':'');
+  lbl.textContent=s==='saved'?'saved':s==='saving'?'saving…':'unsaved';
+}
+async function doSave(id){
+  if(!id||!CU)return;
+  const p=projs.find(x=>x.id===id);
+  const data=JSON.stringify(exportData());
+  if(p)p.md=data;
+  if(isTest){setSaveUI('saved');return;}
+  setSaveUI('saving');
+
+  const {error}=await sb.from('mindmaps').upsert({
+    id,
+    user_id:CU.id,
+    name:p?.name||'Mind Map',
+    color:p?.color||'#7c6aff',
+    data,
+    updated_at:new Date().toISOString()
+  },{onConflict:'id'});
+
+  if(error){
+    console.error('Supabase save error:',error.message,error.details);
+    setSaveUI('unsaved');
+    showToast('Save failed: '+error.message);
+    return;
+  }
+  setSaveUI('saved');
+}
+
+window.addEventListener('beforeunload',()=>{
+  if(aPid)doSave(aPid);
+});
+
+let toastT;
+function showToast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2200);}
+</script>
+</body>
+</html>
